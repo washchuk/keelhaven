@@ -161,6 +161,17 @@ final class PrivilegedBackupTests: XCTestCase {
         XCTAssertNil(invocation.environment["SSH_AUTH_SOCK"], "ssh gets the agent; restic does not need it")
     }
 
+    /// A key the plan names reaches ssh here too: restic will not take
+    /// `sftp.args` next to `sftp.command`, so the command carries it.
+    func testSFTPInvocationPassesTheChosenKey() throws {
+        let config = SFTPConfig(user: "backup", host: "nas.local", port: 2222, path: "/srv/repo", identityFile: "/Users/matt/.ssh/nas key")
+        let invocation = try PrivilegedInvocation(request: request(.sftp(config)), user: user, cacheDirectory: cache)
+        XCTAssertTrue(invocation.arguments[1].hasSuffix(
+            #"""/usr/bin/ssh"" ""-p"" ""2222"" ""-l"" ""backup"" ""-i"" ""/Users/matt/.ssh/nas key"" ""-o"" ""IdentitiesOnly=yes"" ""-s"" ""--"" ""nas.local"" ""sftp""""#
+        ), invocation.arguments[1])
+        XCTAssertFalse(invocation.arguments.contains { $0.contains("sftp.args") }, "restic refuses both options together")
+    }
+
     func testSFTPWithoutAnAgentLeavesTheSocketOut() throws {
         let request = request(.sftp(SFTPConfig(user: "backup", host: "nas.local", path: "/srv/repo")))
         let invocation = try PrivilegedInvocation(request: request, user: user, cacheDirectory: cache)
@@ -173,6 +184,7 @@ final class PrivilegedBackupTests: XCTestCase {
             XCTAssertEqual(error as? PrivilegedBackupError, .unquotableSSHArgument("back\"up"))
         }
         XCTAssertThrowsError(try PrivilegedInvocation.sftpCommandOption(words: ["a\nb"]))
+        XCTAssertThrowsError(try PrivilegedInvocation.sftpCommandOption(words: ["ends\\"]))
     }
 
     /// The quoting checked against the real binary rather than a reading of

@@ -61,15 +61,20 @@ public struct PrivilegedInvocation: Equatable, Sendable {
     /// Keychain-held key passphrases are reachable; `sudo -n -u` drops it to
     /// their account (root needs no password for that, and `-n` makes sure
     /// it never waits for one). The agent socket comes from the app,
-    /// because a daemon has no agent of its own. `--` keeps a host name from
-    /// ever being read as an ssh option.
+    /// because a daemon has no agent of its own. A key the plan names goes
+    /// in just as it does for a run without the helper
+    /// (`SFTPConfig.sshArguments`): restic refuses `sftp.args` next to
+    /// `sftp.command`, so this command has to carry it. `--` keeps a host
+    /// name from ever being read as an ssh option.
     ///
     /// Two layers of quoting, both verified against restic 0.19.1: restic
     /// splits the command into words, honouring double quotes; and before
     /// that, `-o` values are read as CSV, so the whole value is wrapped in
     /// quotes with its own quotes doubled. Neither layer has an escape for
     /// a quote *inside* a word, so a value containing one is refused rather
-    /// than guessed at — no real user, host or path needs one.
+    /// than guessed at — no real user, host or path needs one. The rule is
+    /// `SFTPConfig.isQuotable`'s, which also turns away a line break and a
+    /// word ending in a backslash, since that would escape the closing quote.
     static func sftpCommandOption(config: SFTPConfig, user: RequestingUser, sshAuthSocket: String?) throws -> String {
         var words = [
             "/bin/launchctl", "asuser", String(user.uid),
@@ -79,13 +84,15 @@ public struct PrivilegedInvocation: Equatable, Sendable {
         if let sshAuthSocket {
             words.append("SSH_AUTH_SOCK=\(sshAuthSocket)")
         }
-        words += ["/usr/bin/ssh", "-p", String(config.port), "-l", config.user, "-s", "--", config.host, "sftp"]
+        words += ["/usr/bin/ssh", "-p", String(config.port), "-l", config.user]
+            + config.sshArguments
+            + ["-s", "--", config.host, "sftp"]
         return try sftpCommandOption(words: words)
     }
 
     /// The quoting on its own, so a test can hand restic arbitrary words.
     static func sftpCommandOption(words: [String]) throws -> String {
-        for word in words where word.contains("\"") || word.contains("\n") {
+        for word in words where !SFTPConfig.isQuotable(word) {
             throw PrivilegedBackupError.unquotableSSHArgument(word)
         }
         let command = words.map { "\"\($0)\"" }.joined(separator: " ")
